@@ -1,0 +1,17 @@
+name: lock-check
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: "The control issue's number"
+        required: true
+permissions:
+  issues: write
+jobs:
+  comment:
+    runs-on: ubuntu-latest
+    steps:
+      - run: gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body "lock-check: GITHUB_TOKEN can comment on the locked control issue (safe to delete)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}

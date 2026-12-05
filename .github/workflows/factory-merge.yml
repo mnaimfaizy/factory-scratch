@@ -1,0 +1,102 @@
+name: factory-merge
+
+# The merge gate's Caller, on the Workflow engine (ADR 0041). The Dispatcher starts
+# it by workflow_dispatch when `merge.mode` is `on` and every fact holds for a
+# pull request's exact head: a `low` task (or a tier in `merge.auto_tiers`), the
+# gate not tripped. It is not a Stage and runs no agent. Two jobs:
+#
+#   merge   mints the Factory App's one-hour token for this repository alone
+#           (Contents and Pull requests write) and runs
+#           `gh pr merge <n> --match-head-commit <sha> --<method>` with it, so
+#           GitHub itself refuses the merge if the head moved. The merge starts the
+#           base branch's push workflows, which a GITHUB_TOKEN merge would not.
+#           No `--admin`, no `--auto` (GitHub's native auto-merge), no merge queue.
+#   record  with GITHUB_TOKEN alone, rewrites the engine's gate comment to
+#           "merged at `<sha>`". Statuses and comments stay on one identity.
+#
+# It needs the App of #469: the AGENT_KIT_APP_ID variable and the
+# AGENT_KIT_APP_PRIVATE_KEY secret, with Contents and Pull requests write only.
+# Nothing runs unless AGENT_KIT_FACTORY_ENABLED is exactly `true`. See
+# docs/factory/merge-gate.md.
+run-name: "factory-merge #${{ inputs.issue }} pull ${{ inputs.pull }} head=${{ inputs.head }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: "The issue number."
+        required: true
+        type: string
+      pull:
+        description: "The pull request number."
+        required: true
+        type: string
+      head:
+        description: "The full commit sha the gate judged. GitHub merges only if the pull request's head is still this."
+        required: true
+        type: string
+      method:
+        description: "The merge method from the factory config: squash, merge or rebase."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+# One merge at a time, queued and never cancelled: a second dispatch for the same
+# decision finds the pull request merged and only records it.
+concurrency:
+  group: factory-merge-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    # The Kill switch: nothing merges unless the Factory is on.
+    if: ${{ vars.AGENT_KIT_FACTORY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      # The bundle always comes from the default branch's tip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Mint the App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AGENT_KIT_APP_ID }}
+          private-key: ${{ secrets.AGENT_KIT_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Merge at the exact head
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE: ${{ inputs.issue }}
+          PULL: ${{ inputs.pull }}
+          HEAD_SHA: ${{ inputs.head }}
+          METHOD: ${{ inputs.method }}
+        run: node .github/agent-factory/sweep.mjs merge-run --issue "$ISSUE" --pull "$PULL" --head "$HEAD_SHA" --method "$METHOD"
+
+  record:
+    needs: merge
+    if: ${{ always() && vars.AGENT_KIT_FACTORY_ENABLED == 'true' && needs.merge.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Write "merged at" in the gate comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+          PULL: ${{ inputs.pull }}
+          HEAD_SHA: ${{ inputs.head }}
+        run: node .github/agent-factory/sweep.mjs merge-record --issue "$ISSUE" --pull "$PULL" --head "$HEAD_SHA"

@@ -1,0 +1,223 @@
+name: factory-review
+
+# The review Stage's Caller, on the Workflow engine. The Dispatcher starts it by
+# workflow_dispatch with the issue, the Attempt and the Claim nonce, and the
+# nonce is in the run's name so a later ticket can find the run to cancel. It
+# wraps today's review reusable with `factory: true`, in four jobs:
+#
+#   target  finds the open pull request of the task's newest build Attempt;
+#   start   writes the `factory/review` commit status as `pending` on its head;
+#   review  the reusable: the reviewer runs in a Launcher sandbox that holds no
+#           GitHub token, and the publish job posts its findings as threads and
+#           the Review report, whose strict header it writes itself;
+#   check   reads that report, by the engine's identity, and writes the status:
+#           `success` or `failure` from a valid header for this head, `error`
+#           with none. The Dispatcher moves the task on from that status alone.
+#
+# The status is the Stage check (ADR 0035): the job that writes it holds
+# `statuses: write` and no agent ever ran in it. Only the Launcher path runs
+# (codex, gemini or antigravity; cursor is refused, the model proxy cannot front it): a harness on claude-code-action fails the run
+# before the agent starts. See docs/factory/review.md.
+run-name: "factory-review #${{ inputs.issue }} attempt ${{ inputs.attempt }} claim=${{ inputs.claim }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: "The issue number."
+        required: true
+        type: string
+      attempt:
+        description: "The Attempt number."
+        required: true
+        type: string
+      claim:
+        description: "The Claim nonce the Dispatcher wrote."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  target:
+    # The Kill switch: nothing runs unless the Factory is on.
+    if: ${{ vars.AGENT_KIT_FACTORY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr_number: ${{ steps.target.outputs.pr_number }}
+      head_sha: ${{ steps.target.outputs.head_sha }}
+      base_sha: ${{ steps.target.outputs.base_sha }}
+      base_ref: ${{ steps.target.outputs.base_ref }}
+      limit_flags: ${{ steps.limits.outputs.flags }}
+    steps:
+      # The bundle always comes from the default branch's tip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Find the pull request to review
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+        run: node .github/agent-factory/sweep.mjs review-target --issue "$ISSUE"
+      # The Stage's limits (`limits.review` of the factory config on the default
+      # branch), and a harness the model proxy cannot front is refused before the agent starts.
+      - name: Read the Factory's limits
+        id: limits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HARNESS: ${{ vars.AGENT_KIT_REVIEW_HARNESS || vars.AGENT_KIT_HARNESS || 'codex' }}
+        run: node .github/agent-factory/sweep.mjs stage-limits --stage review --harness "$HARNESS"
+
+  start:
+    needs: target
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Write the pending Stage check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.target.outputs.head_sha }}
+        run: node .github/agent-factory/sweep.mjs review-start --sha "$HEAD_SHA"
+
+  review:
+    needs: [target, start]
+    # What the review reusable's jobs request, and GitHub refuses the run if
+    # the Caller grants less.
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+      actions: write
+    uses: mnaimfaizy/agent-kit/.github/workflows/agent-review-reusable.yml@v1.0.0-beta.17
+    with:
+      kill_switch: ${{ vars.AGENT_KIT_FACTORY_ENABLED != 'true' }}
+      factory: true
+      # The Stage's limits, from the trusted `target` job; the Launcher enforces them.
+      factory_flags: ${{ needs.target.outputs.limit_flags }}
+      # The Dispatcher moves the Factory state; there is no trigger label to consume.
+      trigger_label: ""
+      # The Launcher runs this Stage: codex, gemini or antigravity (cursor is refused: the model proxy cannot front it).
+      harness: ${{ vars.AGENT_KIT_REVIEW_HARNESS || vars.AGENT_KIT_HARNESS || 'codex' }}
+      model: ${{ vars.AGENT_KIT_REVIEW_MODEL || vars.AGENT_KIT_MODEL || '' }}
+      effort: ${{ vars.AGENT_KIT_REVIEW_EFFORT || vars.AGENT_KIT_EFFORT || '' }}
+      pr_number: ${{ needs.target.outputs.pr_number }}
+      head_sha: ${{ needs.target.outputs.head_sha }}
+      base_sha: ${{ needs.target.outputs.base_sha }}
+      base_ref: ${{ needs.target.outputs.base_ref }}
+      # The spec source is the task's Verified plan.
+      issue_number: ${{ inputs.issue }}
+      planner_marker: "<!-- agent-kit-plan"
+      trusted_plan_author: "github-actions[bot]"
+    secrets:
+      claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+      openai_api_key: ${{ secrets.OPENAI_API_KEY }}
+      gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
+      cursor_api_key: ${{ secrets.CURSOR_API_KEY }}
+
+  check:
+    needs: [target, review]
+    # Whatever the review did: a Stage that left no report is an `error`.
+    if: ${{ always() && needs.target.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Write the Stage check from the Review report
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.target.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.target.outputs.head_sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: node .github/agent-factory/sweep.mjs review-check --pr "$PR" --sha "$HEAD_SHA" --run-id "$RUN_ID"
+
+  # The Claim's release comment (#515): stage, attempt, outcome and the proxy's
+  # tokens, written by the Kit-owned step from the Launcher's exit code and usage
+  # file. Its own job: no agent runs in it, and it holds `issues: write` alone
+  # beside the read of the bundle.
+  release:
+    needs: [target, review]
+    if: ${{ always() && vars.AGENT_KIT_FACTORY_ENABLED == 'true' && contains(fromJSON('["success","failure"]'), needs.review.result) && needs.target.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Write the Claim's release comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+          CLAIM: ${{ inputs.claim }}
+          ATTEMPT: ${{ inputs.attempt }}
+          STAGE_CODE: ${{ needs.review.outputs.stage_code }}
+          STAGE_USAGE: ${{ needs.review.outputs.stage_usage }}
+        run: |
+          code="${STAGE_CODE:-1}"
+          args=(--issue "$ISSUE" --claim "$CLAIM" --attempt "$ATTEMPT" --stage review --exit-code "$code")
+          if [ -n "$STAGE_USAGE" ]; then
+            printf '%s' "$STAGE_USAGE" > "$RUNNER_TEMP/usage.json"
+            args+=(--usage "$RUNNER_TEMP/usage.json")
+          fi
+          node .github/agent-factory/sweep.mjs stage-release "${args[@]}" || true
+
+  # The Run Record (#517, ADR 0036): one `run-record/2` per Stage run, written to the
+  # Sink by this job alone. It runs no agent and no pull request code (no checkout:
+  # it installs the pinned CLI and reads data), holds `statuses: read` and nothing
+  # else, and is the only job that sees the Sink secret. `if: always()`: a failed
+  # or cancelled Stage still leaves its record. It reads the Launcher's exit code
+  # and usage, the head's Stage check and the Caller's inputs, never a transcript.
+  # With no AGENT_KIT_RECORDS_TOKEN the job summary says no record was kept.
+  record:
+    needs: [target, review, check]
+    if: ${{ always() && vars.AGENT_KIT_FACTORY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: read
+    steps:
+      # No secret in this step: it runs the package manager.
+      - name: Install the pinned CLI
+        continue-on-error: true
+        run: |
+          npm install --global --prefix "$RUNNER_TEMP/kit" --ignore-scripts --no-audit --no-fund \
+            "@mnaimfaizy/agent-kit@1.0.0-beta.17"
+      - name: Write the Run Record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: review
+          TASK: ${{ inputs.issue }}
+          ATTEMPT: ${{ inputs.attempt }}
+          HEAD_SHA: ${{ needs.target.outputs.head_sha }}
+          STAGE_CODE: ${{ needs.review.outputs.stage_code }}
+          STAGE_USAGE: ${{ needs.review.outputs.stage_usage }}
+          AGENT_KIT_RECORDS_SINK: ${{ vars.AGENT_KIT_RECORDS_SINK }}
+          AGENT_KIT_RECORDS_TOKEN: ${{ secrets.AGENT_KIT_RECORDS_TOKEN }}
+        run: |
+          node "$RUNNER_TEMP/kit/lib/node_modules/@mnaimfaizy/agent-kit/src/factory/records/main.mjs" \
+            || echo "Factory Run Record: no Run Record was kept: the pinned CLI has no record command." >> "$GITHUB_STEP_SUMMARY"

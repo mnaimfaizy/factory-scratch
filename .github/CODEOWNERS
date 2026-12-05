@@ -1,0 +1,4 @@
+# Agent-kit Factory: Guarded paths. The merge gate never auto-merges a change here.
+/.github/workflows/ @mnaimfaizy
+/.github/factory/ @mnaimfaizy
+/.github/agent-factory/ @mnaimfaizy
