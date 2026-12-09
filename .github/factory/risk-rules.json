@@ -1,0 +1,54 @@
+{
+  "rules": [
+    { "id": "workflows", "tier": "high", "when": { "paths": [".github/**"] } },
+    {
+      "id": "codeowners",
+      "tier": "high",
+      "when": { "paths": ["CODEOWNERS", ".github/CODEOWNERS"] }
+    },
+    {
+      "id": "auth",
+      "tier": "high",
+      "when": { "paths": ["**/auth/**", "**/authn/**", "**/authz/**"] }
+    },
+    {
+      "id": "secrets",
+      "tier": "high",
+      "when": { "paths": ["**/secrets/**", "**/.env", "**/.env.*"] }
+    },
+    {
+      "id": "migrations",
+      "tier": "high",
+      "when": { "paths": ["**/migrations/**", "**/migrate/**"] }
+    },
+    {
+      "id": "factory-config",
+      "tier": "high",
+      "when": { "paths": [".github/agent-factory/**", ".github/factory/**"] }
+    },
+    { "id": "security-label", "tier": "high", "when": { "label": ["security"] } },
+    {
+      "id": "dependencies",
+      "tier": "medium",
+      "when": {
+        "paths": [
+          "package.json",
+          "**/package.json",
+          "package-lock.json",
+          "**/package-lock.json",
+          "pnpm-lock.yaml",
+          "yarn.lock",
+          "pyproject.toml",
+          "uv.lock",
+          "go.mod",
+          "go.sum",
+          "Cargo.toml",
+          "Cargo.lock",
+          "Gemfile",
+          "Gemfile.lock"
+        ]
+      }
+    },
+    { "id": "large-task", "tier": "medium", "when": { "size": ["l"] } }
+  ]
+}

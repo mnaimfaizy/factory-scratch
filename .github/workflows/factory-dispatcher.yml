@@ -1,0 +1,42 @@
+name: factory-dispatcher
+
+# The Factory's Dispatcher on the Workflow engine: one sweep over every issue
+# that carries a factory:* label, woken by issue and pull request events, by hand
+# and every 15 minutes (a schedule catches a dropped event and an expired Claim).
+# It does nothing until the repository variable AGENT_KIT_FACTORY_ENABLED is
+# exactly `true`. No command sets it: switching the Factory on is your go-ahead,
+# after you have reviewed and pushed these Callers. See docs/factory/dispatcher.md.
+#
+# Leave `permissions:` as it is (the reusable's jobs need exactly these, each
+# with its use) and add no `concurrency:` here: the reusable holds the one group
+# that queues runs.
+on:
+  issues:
+    types: [labeled, unlabeled, closed]
+  pull_request:
+    types: [closed]
+  workflow_dispatch:
+  schedule:
+    - cron: "*/15 * * * *"
+
+permissions:
+  # contents: the merge gate's update of a behind branch (PUT pulls/<n>/update-branch).
+  contents: write
+  # issues: the Factory state labels, Claims, gate and note comments, sub-issues, closing a parent.
+  issues: write
+  # pull-requests: the merge gate's branch update (it asks for pull request write too), the reads of a pull request, and closing an earlier Attempt's superseded pull request with its one comment.
+  pull-requests: write
+  # actions: starting each Stage's and the merge's Caller by workflow_dispatch, and cancelling an expired Claim's run.
+  actions: write
+  # statuses: the merge gate's copy of the Stage checks to a new head.
+  statuses: write
+
+jobs:
+  dispatcher:
+    # A pull request from a fork gets a read-only token and nothing to sweep.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    uses: mnaimfaizy/agent-kit/.github/workflows/factory-dispatcher-reusable.yml@v1.0.0-beta.19
+    with:
+      factory_enabled: ${{ vars.AGENT_KIT_FACTORY_ENABLED }}
+      daily_tokens: ${{ vars.AGENT_KIT_FACTORY_DAILY_TOKENS }}
+      app_bot_id: ${{ vars.AGENT_KIT_APP_BOT_ID }}

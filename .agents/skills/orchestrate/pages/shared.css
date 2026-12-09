@@ -1,0 +1,804 @@
+/*
+ * The orchestrate pages' own layer over the shared dashboard theme, theme.css beside this file
+ * (docs/design/dashboard-foundation/README.md). The page inlines theme.css first, then this file.
+ * Every value here is a theme token: this file names no colour of its own.
+ *
+ * Colour has two meanings. A state (an outcome, a result, a Delegation's state) is a status
+ * pill: a word, a shape and its role's colour, from the vocabulary in shell.mjs. A cause is a
+ * swatch beside its name: each `.c-<cause>` class (in theme.css) sets `--cause`, and every chip,
+ * swatch, bar and timeline mark of that cause takes its colour from it.
+ */
+
+body {
+  margin: 0;
+  background: var(--color-bg-page);
+  color: var(--color-fg-default);
+  font: var(--weight-regular) var(--text-base) / 1.5 var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+* {
+  box-sizing: border-box;
+}
+a {
+  color: var(--color-accent-fg);
+  text-decoration: none;
+  text-underline-offset: 2px;
+}
+a:hover {
+  text-decoration: underline;
+}
+:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+h1 {
+  font-size: var(--text-xl);
+  line-height: 1.25;
+  margin: 0 0 var(--space-2);
+}
+h2 {
+  font-size: var(--text-lg);
+  line-height: 1.25;
+  margin: 0 0 var(--space-5);
+}
+h3 {
+  font-size: var(--text-sm);
+  margin: 0 0 var(--space-3);
+  color: var(--color-fg-muted);
+}
+code,
+pre,
+.mono {
+  font-family: var(--font-mono);
+}
+code {
+  font-size: var(--text-sm);
+  background: var(--color-bg-subtle);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-sm);
+}
+
+/* The one banner: a page-wide note under the header (privacy on a `.local` page). The board's
+   stale warning is an .ak-banner instead, coloured by its role. */
+.banner:not(.ak-banner) {
+  background: var(--color-attention-bg);
+  color: var(--color-fg-default);
+  padding: var(--space-5) var(--layout-gutter);
+  font-weight: var(--weight-strong);
+  border-bottom: 1px solid var(--color-attention-fg);
+}
+.banner[hidden] {
+  display: none;
+}
+.stale-warning {
+  margin-bottom: var(--space-6);
+  font-weight: var(--weight-strong);
+}
+
+/* The header. */
+.top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-4) var(--space-6);
+  padding: var(--space-5) var(--layout-gutter);
+  background: var(--color-bg-surface);
+  border-bottom: 1px solid var(--color-border-default);
+  font-size: var(--text-md);
+}
+.top .brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  font-weight: var(--weight-strong);
+  font-size: var(--text-base);
+  color: var(--color-fg-default);
+}
+.top .brand::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: var(--color-accent-fg);
+}
+.top > a:not(.brand) {
+  color: var(--color-fg-muted);
+  font-weight: var(--weight-strong);
+}
+.top .grow {
+  flex: 1;
+}
+/* Its own row under the brand and the controls, so they keep one place whatever its length. */
+.top .built {
+  order: 1;
+  flex-basis: 100%;
+  font-size: var(--text-sm);
+  color: var(--color-fg-muted);
+  overflow-wrap: anywhere;
+}
+
+.main {
+  padding: var(--space-7) var(--layout-gutter) var(--space-9);
+  max-width: var(--layout-max);
+  margin: 0 auto;
+}
+.page {
+  display: none;
+}
+.page.on {
+  display: block;
+}
+.js-off .page {
+  display: block;
+  margin-bottom: var(--space-9);
+}
+.crumbs {
+  font-size: var(--text-sm);
+  color: var(--color-fg-muted);
+  margin-bottom: var(--space-4);
+}
+.panel {
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  padding: var(--space-6);
+  margin-bottom: var(--space-6);
+  min-width: 0;
+}
+.muted {
+  color: var(--color-fg-muted);
+}
+.small {
+  font-size: var(--text-sm);
+}
+.nowrap {
+  white-space: nowrap;
+}
+.warn {
+  display: flex;
+  gap: var(--space-3);
+  background: var(--color-attention-bg);
+  color: var(--color-fg-default);
+  border: 1px solid var(--color-attention-fg);
+  border-radius: var(--radius-md);
+  padding: var(--space-4) var(--space-5);
+  margin: var(--space-3) 0 var(--space-5);
+}
+.warn::before {
+  content: "";
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin-top: 5px;
+  background: var(--color-attention-fg);
+  clip-path: polygon(50% 2%, 100% 96%, 0 96%);
+}
+
+/* Summary tiles. */
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: var(--space-5);
+  margin-bottom: var(--space-6);
+}
+.kpi {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5) var(--space-6);
+}
+.kpi b {
+  display: block;
+  font-size: var(--text-display);
+  font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+.kpi span {
+  font-size: var(--text-sm);
+  color: var(--color-fg-muted);
+}
+.sentence {
+  font-size: var(--text-lg);
+  margin: var(--space-2) 0 var(--space-6);
+}
+.callout {
+  border-left: 3px solid var(--color-accent-fg);
+  background: var(--color-bg-subtle);
+  padding: var(--space-4) var(--space-5);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  margin: var(--space-4) 0;
+}
+.dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--space-3) var(--space-6);
+  font-size: var(--text-md);
+  margin: 0;
+}
+.dl dt {
+  color: var(--color-fg-muted);
+}
+.dl dd {
+  margin: 0;
+  min-width: 0;
+}
+
+/* Tables. */
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+th,
+td {
+  text-align: left;
+  padding: var(--space-4) var(--space-5);
+  border-bottom: 1px solid var(--color-border-default);
+  font-size: var(--text-md);
+  vertical-align: baseline;
+}
+th {
+  color: var(--color-fg-muted);
+  font-weight: var(--weight-strong);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+tbody tr:hover {
+  background: var(--color-bg-subtle);
+}
+td.num,
+th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.scroll {
+  overflow-x: auto;
+}
+.filters {
+  display: flex;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  align-items: center;
+  margin-bottom: var(--space-5);
+}
+select {
+  font: inherit;
+  font-size: var(--text-md);
+  height: 32px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-bg-surface);
+  color: var(--color-fg-default);
+}
+
+/* Tabs. */
+.tabs {
+  display: flex;
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--color-border-default);
+  margin: var(--space-6) 0;
+  overflow-x: auto;
+}
+.tab {
+  padding: var(--space-4) var(--space-5);
+  color: var(--color-fg-muted);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  font-size: var(--text-md);
+  white-space: nowrap;
+}
+.tab.on {
+  color: var(--color-fg-default);
+  border-color: var(--color-accent-fg);
+  font-weight: var(--weight-strong);
+}
+.tab:hover {
+  text-decoration: none;
+  color: var(--color-fg-default);
+}
+.tab .n {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-pill);
+  padding: 0 var(--space-3);
+  margin-left: var(--space-2);
+}
+
+/* Cause chips: a swatch of the cause's colour, its name, and avoidable or by design. */
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  min-height: 22px;
+  padding: 0 var(--space-4) 0 var(--space-3);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border-default);
+  background: var(--color-bg-surface);
+  white-space: nowrap;
+}
+.sw {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+  flex: none;
+  background: var(--cause);
+}
+.c-teammate-blocker .sw,
+.sw.c-teammate-blocker {
+  background-image: var(--hatch);
+}
+/* Beside a status pill (on a card), a cause is a hollow square and its name, never a colour. */
+.card .chip .sw,
+.needs .chip .sw {
+  background: none;
+  box-shadow: inset 0 0 0 1.5px var(--color-fg-muted);
+}
+.tag {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-strong);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-subtle);
+  color: var(--color-fg-muted);
+}
+.tag.avoid {
+  background: none;
+  color: var(--color-fg-default);
+  box-shadow: inset 0 0 0 1px var(--color-border-strong);
+}
+
+/* A state: a status pill (theme.css's .ak-pill and the role the vocabulary gives it). */
+.state {
+  vertical-align: baseline;
+}
+.state.ruling {
+  text-decoration: none;
+}
+.state.not-uploaded {
+  margin-right: var(--space-2);
+}
+
+/* Bars: a label, a track and its fill. */
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: var(--space-3) 0;
+  font-size: var(--text-md);
+}
+.bar .lbl {
+  width: 170px;
+  flex: none;
+}
+.bar .val {
+  font: var(--text-sm) var(--font-mono);
+  width: 40px;
+  text-align: right;
+}
+.track {
+  flex: 1;
+  height: 10px;
+  background: var(--color-bg-subtle);
+  box-shadow: inset 0 0 0 1px var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.fill {
+  display: block;
+  height: 100%;
+  background: var(--cause);
+}
+.bar.neutral .fill {
+  background: var(--color-neutral-fg);
+}
+
+pre.log {
+  background: var(--color-bg-subtle);
+  color: var(--color-fg-default);
+  border: 1px solid var(--color-border-default);
+  font: var(--text-sm) / 1.6 var(--font-mono);
+  padding: var(--space-5) var(--space-6);
+  border-radius: var(--radius-md);
+  overflow: auto;
+  max-height: 70vh;
+  white-space: pre;
+  margin: 0;
+}
+pre.prose {
+  white-space: pre-wrap;
+}
+.btn {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  font: inherit;
+  font-size: var(--text-sm);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-strong);
+  color: var(--color-fg-default);
+  border-radius: var(--radius-md);
+  padding: 0 var(--space-4);
+  cursor: pointer;
+  margin-right: var(--space-3);
+}
+.btn:hover {
+  background: var(--color-bg-subtle);
+  text-decoration: none;
+}
+.tools {
+  margin: var(--space-4) 0;
+}
+
+/* The timeline: marks take the colour of their cause; everything else is neutral. */
+svg.timeline {
+  width: 100%;
+  height: auto;
+}
+svg.timeline text {
+  fill: var(--color-fg-default);
+  font-size: var(--text-xs);
+}
+svg.timeline .lane-bg {
+  fill: var(--color-bg-subtle);
+}
+svg.timeline .axis {
+  stroke: var(--color-border-default);
+}
+svg.timeline .mark {
+  stroke: var(--color-bg-surface);
+  stroke-width: 1;
+}
+svg.timeline .human-step {
+  fill: var(--cause);
+}
+svg.timeline .wait {
+  fill: var(--cause);
+  opacity: 0.3;
+}
+svg.timeline .write {
+  fill: var(--color-neutral-fg);
+}
+svg.timeline .write.actor-chief-of-staff {
+  fill: var(--color-fg-muted);
+}
+svg.timeline .write.actor-delegation {
+  fill: none;
+  stroke: var(--color-neutral-fg);
+  stroke-width: 1.5;
+}
+svg.timeline .delegation {
+  fill: var(--color-neutral-fg);
+  opacity: 0.55;
+}
+svg.timeline .landed {
+  fill: var(--color-fg-default);
+}
+svg.timeline .review,
+svg.timeline .ci {
+  fill: var(--color-neutral-fg);
+}
+svg.timeline a:hover .mark {
+  stroke: var(--color-fg-default);
+  stroke-width: 2;
+}
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-4);
+  margin-top: var(--space-4);
+}
+
+/* The repository pages. */
+.switcher {
+  font-size: var(--text-md);
+}
+svg.chart {
+  width: 100%;
+  height: auto;
+  max-height: 340px;
+}
+svg.chart text {
+  fill: var(--color-fg-muted);
+  font: var(--text-xs) var(--font-sans);
+}
+svg.chart .axis {
+  stroke: var(--color-border-default);
+  stroke-width: 1;
+}
+svg.chart .seg {
+  fill: var(--cause);
+}
+svg.chart a:hover .seg {
+  opacity: 0.75;
+}
+svg.chart .line {
+  fill: none;
+  stroke: var(--chart-1);
+  stroke-width: 1.6;
+}
+svg.chart .dot {
+  fill: var(--chart-1);
+}
+ul.tree,
+ul.tree ul {
+  list-style: none;
+  margin: 0;
+  padding-left: var(--space-6);
+}
+ul.tree ul {
+  margin-left: var(--space-3);
+  border-left: 1px solid var(--color-border-default);
+}
+ul.tree {
+  padding-left: 0;
+}
+ul.tree li {
+  padding: var(--space-1) 0;
+}
+
+/* People, Person and Spec pages: figures side by side. A trend is not a cause. */
+.range {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--text-md);
+  margin: var(--space-2) 0 var(--space-5);
+}
+[hidden] {
+  display: none !important;
+}
+svg.spark {
+  width: 84px;
+  height: 22px;
+}
+svg.spark .line {
+  fill: none;
+  stroke: var(--color-neutral-fg);
+  stroke-width: 1.4;
+}
+svg.spark .dot {
+  fill: var(--color-neutral-fg);
+}
+table[data-table="people"] td > div {
+  white-space: nowrap;
+}
+
+/* The live run board: a Needs-you list, a Kanban of Delegations, a feed and a drawer. */
+.board-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: var(--space-6);
+  align-items: start;
+}
+@media (max-width: 1024px) {
+  .board-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.kanban {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(180px, 1fr));
+  gap: var(--space-4);
+  overflow-x: auto;
+  align-items: start;
+  margin-bottom: var(--space-6);
+}
+@media (max-width: 640px) {
+  .kanban {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.col {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  background: var(--color-bg-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--space-4);
+  min-width: 0;
+}
+.col h2 {
+  font-size: var(--text-sm);
+  margin: var(--space-1) var(--space-1) 0;
+}
+.col h2 .n,
+.panel h2 .n {
+  color: var(--color-fg-muted);
+  font-weight: var(--weight-regular);
+  margin-left: var(--space-2);
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  background: var(--color-bg-surface);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  padding: var(--space-5);
+  font-size: var(--text-md);
+  min-width: 0;
+}
+.card:hover {
+  border-color: var(--color-border-strong);
+}
+.card .card-head {
+  color: var(--color-fg-default);
+  font-weight: var(--weight-strong);
+  text-decoration: none;
+  display: block;
+}
+.card .chip {
+  max-width: 100%;
+  white-space: normal;
+  flex-wrap: wrap;
+  border-radius: var(--radius-md);
+  justify-self: start;
+  align-self: flex-start;
+}
+.card .badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.card.run-wait {
+  border-style: dashed;
+  border-color: var(--color-attention-fg);
+}
+/* A card's edge says what its state needs: a person, a look, or a restart. */
+.card[data-state="waiting"],
+.card[data-state="parked"] {
+  border-color: var(--color-attention-fg);
+}
+.card[data-state="stalled"] {
+  border-color: var(--color-severe-fg);
+}
+.card[data-state="crashed"] {
+  border-color: var(--color-danger-fg);
+}
+.col details.more {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.col details.more > summary {
+  font-size: var(--text-sm);
+  color: var(--color-fg-muted);
+  text-align: center;
+  padding: var(--space-2);
+  cursor: pointer;
+  list-style: none;
+}
+.col details.more > summary::-webkit-details-marker {
+  display: none;
+}
+.col details.more[open] > summary {
+  order: 1;
+}
+.col details.more > .card + .card,
+.col details.more > summary + .card {
+  margin-top: var(--space-4);
+}
+.board-top {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--space-6);
+  align-items: start;
+}
+.board-top.single {
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 1024px) {
+  .board-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.board-top .rulings ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.board-top .rulings li {
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--color-border-default);
+  font-size: var(--text-md);
+}
+.board-title {
+  margin: var(--space-2) 0 var(--space-5);
+}
+.this-run .dl dd code {
+  overflow-wrap: anywhere;
+}
+.needs {
+  border: 1px solid var(--color-attention-fg);
+  background: var(--color-bg-surface);
+  border-radius: var(--radius-lg);
+  margin-bottom: var(--space-6);
+  overflow: hidden;
+}
+.needs .needs-head {
+  margin: 0;
+  padding: var(--space-5) var(--space-6);
+  background: var(--color-attention-bg);
+}
+.needs.none {
+  border-color: var(--color-border-default);
+  color: var(--color-fg-muted);
+  padding: var(--space-5) var(--space-6);
+}
+.needs ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  color: var(--color-fg-default);
+}
+.needs li {
+  padding: var(--space-4) var(--space-6);
+  border-top: 1px solid var(--color-border-default);
+  font-size: var(--text-md);
+}
+.stale-warning {
+  margin-bottom: var(--space-6);
+}
+.events {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: var(--text-md);
+}
+.events li {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--color-border-default);
+}
+.drawer {
+  display: none;
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: min(560px, 100vw);
+  overflow-y: auto;
+  background: var(--color-bg-surface);
+  border-left: 1px solid var(--color-border-default);
+  box-shadow: var(--shadow-overlay);
+  padding: var(--space-6) var(--space-7) var(--space-9);
+  z-index: 10;
+}
+.drawer.on {
+  display: block;
+}
+.drawer .close {
+  position: absolute;
+  top: var(--space-4);
+  right: var(--space-6);
+  font-size: var(--text-xl);
+  text-decoration: none;
+  color: var(--color-fg-muted);
+}
+.drawer h3 {
+  font-size: var(--text-md);
+  margin: var(--space-6) 0 var(--space-3);
+}
+.log {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+  background: var(--color-bg-subtle);
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  max-height: 360px;
+  overflow: auto;
+}
+
+/* The header's controls: the theme toggle (theme.css's .ak-theme) and the board's refresh. */
+.top .ak-theme button:focus-visible {
+  outline-offset: 0;
+}

@@ -1,0 +1,62 @@
+{
+  "max_running": 3,
+  "max_attempts": 3,
+  "plan_approval": "low",
+  "limits": {
+    "plan": {
+      "turns": 40,
+      "minutes": 30,
+      "tokens": 1000000
+    },
+    "build": {
+      "s": {
+        "turns": 80,
+        "minutes": 60,
+        "tokens": 2000000
+      },
+      "m": {
+        "turns": 120,
+        "minutes": 90,
+        "tokens": 4000000
+      },
+      "l": {
+        "turns": 160,
+        "minutes": 120,
+        "tokens": 8000000
+      }
+    },
+    "review": {
+      "turns": 40,
+      "minutes": 45,
+      "tokens": 1000000
+    },
+    "qa": {
+      "turns": 60,
+      "minutes": 45,
+      "tokens": 2000000
+    },
+    "security": {
+      "turns": 60,
+      "minutes": 45,
+      "tokens": 2000000
+    }
+  },
+  "qa": {
+    "app_paths": [
+      "**"
+    ]
+  },
+  "budget": {
+    "daily_tokens": 8000000,
+    "notify": [
+      "@mnaimfaizy"
+    ]
+  },
+  "merge": {
+    "mode": "shadow",
+    "auto_tiers": [
+      "low"
+    ],
+    "method": "squash"
+  }
+}

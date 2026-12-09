@@ -1,0 +1,194 @@
+name: factory-qa
+
+# The QA Stage's Caller, on the Workflow engine. The Dispatcher starts it by
+# workflow_dispatch with the issue, the Attempt and the Claim nonce, and the
+# nonce is in the run's name so a later ticket can find the run to cancel. It
+# has four jobs, and no agent runs in any of them:
+#
+#   target  finds the open pull request of the task's newest build Attempt;
+#   start   writes the `factory/qa` commit status as `pending` on its head;
+#   qa      the QA reusable (ADR 0048): decides from the plan's `qa` and the
+#           diff under the maintainer's path rule, and posts the QA Report as
+#           the engine: "no manual QA needed", or a held report for a person;
+#   check   reads the newest QA Report comment the engine's identity wrote,
+#           whose strict header must name that head, and writes the status:
+#           `success` ("passed" or "passed; held <n>") or `failure` from a valid
+#           header, `error` with none.
+#
+# The Stage runs no agent, so `release` keeps `tokens=0` and no Launcher stage
+# runs; a later headless `qa-plan` or `manual-qa` replaces the decision inside
+# the reusable and leaves this Caller as it is. The status is the Stage check
+# (ADR 0035): the jobs that write it hold `statuses: write`. See docs/factory/qa.md.
+run-name: "factory-qa #${{ inputs.issue }} attempt ${{ inputs.attempt }} claim=${{ inputs.claim }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: "The issue number."
+        required: true
+        type: string
+      attempt:
+        description: "The Attempt number."
+        required: true
+        type: string
+      claim:
+        description: "The Claim nonce the Dispatcher wrote."
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  target:
+    # The Kill switch: nothing runs unless the Factory is on.
+    if: ${{ vars.AGENT_KIT_FACTORY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      pr_number: ${{ steps.target.outputs.pr_number }}
+      head_sha: ${{ steps.target.outputs.head_sha }}
+    steps:
+      # The bundle always comes from the default branch's tip.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Find the pull request to check
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+        run: node .github/agent-factory/sweep.mjs qa-target --issue "$ISSUE"
+
+      # The Stage's limits (`limits.qa` of the factory config on the default
+      # branch); QA runs no agent, so nothing launches under them.
+      - name: Read the Factory's limits
+        id: limits
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/agent-factory/sweep.mjs stage-limits --stage qa
+
+  start:
+    needs: target
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Write the pending Stage check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ needs.target.outputs.head_sha }}
+        run: node .github/agent-factory/sweep.mjs qa-start --sha "$HEAD_SHA"
+
+  qa:
+    needs: [target, start]
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+    uses: mnaimfaizy/agent-kit/.github/workflows/factory-qa-reusable.yml@v1.0.0-beta.19
+    with:
+      issue_number: ${{ inputs.issue }}
+      pr_number: ${{ needs.target.outputs.pr_number }}
+      head_sha: ${{ needs.target.outputs.head_sha }}
+
+  check:
+    needs: [target, start, qa]
+    # A Stage that left no report is an `error`.
+    if: ${{ always() && needs.target.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      state: ${{ steps.check.outputs.state }}
+    permissions:
+      contents: read
+      issues: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Write the Stage check from the QA Report
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ needs.target.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.target.outputs.head_sha }}
+        run: node .github/agent-factory/sweep.mjs qa-check --pr "$PR" --sha "$HEAD_SHA"
+
+  # The Claim's release comment (#515), in shape only: QA runs no agent, so its
+  # tokens are 0 and its outcome is the check's. Its own job: no agent runs in it.
+  release:
+    needs: [target, check]
+    if: ${{ always() && vars.AGENT_KIT_FACTORY_ENABLED == 'true' && contains(fromJSON('["success","failure"]'), needs.check.result) && needs.target.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Write the Claim's release comment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+          CLAIM: ${{ inputs.claim }}
+          ATTEMPT: ${{ inputs.attempt }}
+          STATE: ${{ needs.check.outputs.state }}
+        run: |
+          case "$STATE" in
+            success) outcome="done" ;;
+            failure) outcome=failed ;;
+            *) outcome=error ;;
+          esac
+          node .github/agent-factory/sweep.mjs stage-release --issue "$ISSUE" --claim "$CLAIM" --attempt "$ATTEMPT" --stage qa --outcome "$outcome" || true
+
+  # The Run Record (#517, ADR 0036): one `run-record/2` per Stage run, written to the
+  # Sink by this job alone. It runs no agent and no pull request code (no checkout:
+  # it installs the pinned CLI and reads data), holds `statuses: read` and nothing
+  # else, and is the only job that sees the Sink secret. `if: always()`: a failed
+  # or cancelled Stage still leaves its record. It reads the Launcher's exit code
+  # and usage, the head's Stage check and the Caller's inputs, never a transcript.
+  # With no AGENT_KIT_RECORDS_TOKEN the job summary says no record was kept.
+  record:
+    needs: [target, check]
+    if: ${{ always() && vars.AGENT_KIT_FACTORY_ENABLED == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: read
+    steps:
+      # No secret in this step: it runs the package manager.
+      - name: Install the pinned CLI
+        continue-on-error: true
+        run: |
+          npm install --global --prefix "$RUNNER_TEMP/kit" --ignore-scripts --no-audit --no-fund \
+            "@mnaimfaizy/agent-kit@1.0.0-beta.19"
+      - name: Write the Run Record
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STAGE: qa
+          TASK: ${{ inputs.issue }}
+          ATTEMPT: ${{ inputs.attempt }}
+          HEAD_SHA: ${{ needs.target.outputs.head_sha }}
+          # QA runs no agent: its exit comes from its Stage check, and it has no usage.
+          AGENT_KIT_RECORDS_SINK: ${{ vars.AGENT_KIT_RECORDS_SINK }}
+          AGENT_KIT_RECORDS_TOKEN: ${{ secrets.AGENT_KIT_RECORDS_TOKEN }}
+        run: |
+          node "$RUNNER_TEMP/kit/lib/node_modules/@mnaimfaizy/agent-kit/src/factory/records/main.mjs" \
+            || echo "Factory Run Record: no Run Record was kept: the pinned CLI has no record command." >> "$GITHUB_STEP_SUMMARY"
