@@ -52,6 +52,20 @@ Optional closing section:
 - Areas not covered (time/scope)
 ```
 
+## `pr` additions
+
+In a `pr` report every finding also says whether the pull request introduced it, on a line right after `Evidence class`:
+
+```markdown
+- **Introduced:** yes | no | unsure
+```
+
+- `yes`: exploitable on the head and not on the base, code the pull request makes reachable included.
+- `no`: already exploitable on the base.
+- `unsure`: you cannot tell. Say `unsure` rather than guess: a finding left unplaced holds the pull request.
+
+One such line per finding, with one of the three words alone. `full` and `deep` reports never carry it.
+
 ## `deep` additions
 
 A `deep` report carries these too. `full` and `pr` reports never do.

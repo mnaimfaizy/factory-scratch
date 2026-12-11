@@ -97,7 +97,7 @@ jobs:
       contents: read
       issues: read
       pull-requests: write
-    uses: mnaimfaizy/agent-kit/.github/workflows/factory-qa-reusable.yml@v1.0.0-beta.19
+    uses: mnaimfaizy/agent-kit/.github/workflows/factory-qa-reusable.yml@v1.0.0-beta.20
     with:
       issue_number: ${{ inputs.issue }}
       pr_number: ${{ needs.target.outputs.pr_number }}
@@ -178,7 +178,7 @@ jobs:
         continue-on-error: true
         run: |
           npm install --global --prefix "$RUNNER_TEMP/kit" --ignore-scripts --no-audit --no-fund \
-            "@mnaimfaizy/agent-kit@1.0.0-beta.19"
+            "@mnaimfaizy/agent-kit@1.0.0-beta.20"
       - name: Write the Run Record
         env:
           GH_TOKEN: ${{ github.token }}

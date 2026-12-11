@@ -240,7 +240,18 @@ SUMMARY="$(printf '%s' "$SUMMARY" | head -c 1024)"
 BODY_FILE="$(umask 077 && mktemp "${RUNNER_TEMP:-/tmp}/security-audit-advisory-body.XXXXXX")"
 trap 'rm -f "$BODY_FILE" "$BODY_FILE.description"' EXIT
 
+# On a `fixed` verdict, SECURITY_AUDIT_FIX_HEAD is the audited head, and the
+# draft opens with the marker the step that pushes the patch finds it by
+# (docs/security-audit.md, ADR 0055). It is the first line, which the agent's
+# report cannot be. Nothing is marked fixed here: nothing has been pushed.
+fix_marker() {
+  if printf '%s' "${SECURITY_AUDIT_FIX_HEAD:-}" | grep -qxE '[0-9a-f]{40}'; then
+    echo "<!-- agent-kit:security-fix-pending head=${SECURITY_AUDIT_FIX_HEAD} -->"
+  fi
+}
+
 {
+  fix_marker
   cat "$REPORT"
   echo
   echo "---"

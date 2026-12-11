@@ -115,7 +115,7 @@ export function validateBundle({ cwd, bundle, start }) {
   try {
     const extraProtected = [
       LOCAL_ACTIONS,
-      // The Caller's own paths (extra_protected_paths), as the claude-code-action path holds.
+      // The Caller's own paths (extra_protected_paths).
       ...parseProtectedPaths(process.env.EXTRA_PROTECTED_PATHS ?? ""),
     ];
     const round = receiveRound({ cwd, bundle, start, extraProtected });

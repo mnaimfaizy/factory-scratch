@@ -35,7 +35,7 @@ jobs:
   dispatcher:
     # A pull request from a fork gets a read-only token and nothing to sweep.
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
-    uses: mnaimfaizy/agent-kit/.github/workflows/factory-dispatcher-reusable.yml@v1.0.0-beta.19
+    uses: mnaimfaizy/agent-kit/.github/workflows/factory-dispatcher-reusable.yml@v1.0.0-beta.20
     with:
       factory_enabled: ${{ vars.AGENT_KIT_FACTORY_ENABLED }}
       daily_tokens: ${{ vars.AGENT_KIT_FACTORY_DAILY_TOKENS }}
