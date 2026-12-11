@@ -3,32 +3,40 @@ name: factory-security
 # The security Stage's Caller, on the Workflow engine. The Dispatcher starts it
 # by workflow_dispatch with the issue, the Attempt and the Claim nonce, and the
 # nonce is in the run's name so a later ticket can find the run to cancel. It
-# wraps today's security audit with `factory: true`, in four jobs:
+# wraps today's security audit with `factory: true`, in five jobs:
 #
 #   target    finds the open pull request of the task's newest build Attempt;
 #   start     writes the `factory/security` commit status as `pending` on its head;
-#   security  the reusable: the audit of that pull request. Its findings go only
-#             to the private draft advisory: with `factory: true` no comment, no
-#             status and no log line carries a finding, a count or a severity, and
-#             its `result` output is one word, `clean` or `held`;
+#   security  the reusable: the audit of that pull request. Its finding text goes
+#             only to the private draft advisory: with `factory: true` no comment,
+#             no status and no log line carries a finding, a count or a severity,
+#             and its `result` output is one word, `clean`, `held`, `fixed` or
+#             `suggest` (ADR 0055);
+#   publish   on `fixed`, checks the Fix pass's patch as git objects, then mints
+#             the App's one-hour token (Contents write, never Workflows), pushes
+#             the patch to the pull request's branch as a new head, and marks the
+#             findings fixed in the draft advisory. On `suggest` it posts the
+#             patch as review suggestions with a constant body and pushes
+#             nothing. No agent runs in it;
 #   check     writes the status from that word and the job's result: `success`
-#             ("passed") only for a completed audit that reported nothing,
-#             otherwise `failure` ("held for a maintainer"), and an audit that
-#             could not run is held too. The Dispatcher moves the task on from
-#             that status and `factory/qa` alone.
+#             ("passed") only for a completed audit that is `clean`, `failure`
+#             ("fixed on next head") once the patch is pushed, and otherwise
+#             `failure` ("held for a maintainer"), and an audit that could not
+#             run is held too. The Dispatcher moves the task on from the Stage
+#             checks and the notes `publish` leaves on the issue.
 #
-# Only the Launcher path runs: with `factory: true` the audit refuses a harness
-# on claude-code-action (`claude-code` outside Agent-kit's own repository) before
-# the agent starts, so the harness is AGENT_KIT_FACTORY_SECURITY_HARNESS,
-# default `codex`. It does not read AGENT_KIT_SECURITY_AUDIT_HARNESS or
-# AGENT_KIT_HARNESS, which `init` may set to `claude-code`.
+# The harness is AGENT_KIT_FACTORY_SECURITY_HARNESS, default `claude-code`. It
+# does not read AGENT_KIT_SECURITY_AUDIT_HARNESS or AGENT_KIT_HARNESS. A harness
+# below Support Level `tried` for the audit is refused before the agent starts.
 #
 # The status is the Stage check (ADR 0035): the jobs that write it hold
 # `statuses: write` and no agent ever ran in them. See docs/factory/security.md.
 #
 # The audit's setup is the Consumer's: the threat pack paths below, and the
 # AGENT_KIT_ADVISORIES_TOKEN secret (a token with repository security advisories
-# write) that files the private draft. See docs/security-audit.md.
+# write) that files the private draft. See docs/security-audit.md. `publish`
+# needs the App of #469, as factory-build does: the AGENT_KIT_APP_ID variable and
+# the AGENT_KIT_APP_PRIVATE_KEY secret of the `factory-publish` environment.
 run-name: "factory-security #${{ inputs.issue }} attempt ${{ inputs.attempt }} claim=${{ inputs.claim }}"
 
 on:
@@ -64,6 +72,7 @@ jobs:
       head_sha: ${{ steps.target.outputs.head_sha }}
       base_sha: ${{ steps.target.outputs.base_sha }}
       base_ref: ${{ steps.target.outputs.base_ref }}
+      branch: ${{ steps.target.outputs.branch }}
       limit_flags: ${{ steps.limits.outputs.flags }}
     steps:
       # The bundle always comes from the default branch's tip.
@@ -83,7 +92,7 @@ jobs:
         id: limits
         env:
           GH_TOKEN: ${{ github.token }}
-          HARNESS: ${{ vars.AGENT_KIT_FACTORY_SECURITY_HARNESS || 'codex' }}
+          HARNESS: ${{ vars.AGENT_KIT_FACTORY_SECURITY_HARNESS || 'claude-code' }}
         run: node .github/agent-factory/sweep.mjs stage-limits --stage security --harness "$HARNESS"
 
   start:
@@ -112,7 +121,7 @@ jobs:
       contents: read
       pull-requests: write
       security-events: write
-    uses: mnaimfaizy/agent-kit/.github/workflows/security-audit-reusable.yml@v1.0.0-beta.19
+    uses: mnaimfaizy/agent-kit/.github/workflows/security-audit-reusable.yml@v1.0.0-beta.20
     with:
       mode: pr
       kill_switch: ${{ vars.AGENT_KIT_FACTORY_ENABLED != 'true' }}
@@ -121,7 +130,7 @@ jobs:
       factory_flags: ${{ needs.target.outputs.limit_flags }}
       # The Dispatcher moves the Factory state; there is no trigger label to consume.
       trigger_label: ""
-      harness: ${{ vars.AGENT_KIT_FACTORY_SECURITY_HARNESS || 'codex' }}
+      harness: ${{ vars.AGENT_KIT_FACTORY_SECURITY_HARNESS || 'claude-code' }}
       model: ${{ vars.AGENT_KIT_SECURITY_AUDIT_MODEL || vars.AGENT_KIT_MODEL || '' }}
       effort: ${{ vars.AGENT_KIT_SECURITY_AUDIT_EFFORT || vars.AGENT_KIT_EFFORT || '' }}
       threat_model_path: "security/threat-model.md"
@@ -138,8 +147,95 @@ jobs:
       gemini_api_key: ${{ secrets.GEMINI_API_KEY }}
       cursor_api_key: ${{ secrets.CURSOR_API_KEY }}
 
-  check:
+  # The Fix pass's patch, which is no finding text, leaves here (ADR 0055): a
+  # trusted step reads it as git objects, and only then is a token minted. No
+  # agent and no pull request code runs in this job.
+  publish:
     needs: [target, security]
+    if: ${{ vars.AGENT_KIT_FACTORY_ENABLED == 'true' && needs.security.result == 'success' && contains(fromJSON('["fixed","suggest"]'), needs.security.outputs.result) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Where `agent-kit factory setup` stores the App's key.
+    environment: factory-publish
+    permissions:
+      contents: read
+      # The note on the issue the Dispatcher reads, and the review suggestions.
+      issues: write
+      pull-requests: write
+    outputs:
+      pushed: ${{ steps.push.outputs.pushed }}
+    steps:
+      # Trusted code only, with the history the patch sits on: its commit
+      # arrives as objects and stays objects.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the Fix pass patch
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: security-fix-patch
+          path: ${{ runner.temp }}/security-fix
+      # Before any token exists: is it still the one commit on the audited head,
+      # and does it touch ordinary paths alone?
+      - name: Check the patch
+        id: patch
+        env:
+          HEAD_SHA: ${{ needs.target.outputs.head_sha }}
+          AUDIT_RESULT: ${{ needs.security.outputs.result }}
+        run: node .github/agent-factory/sweep.mjs security-fix-check --sha "$HEAD_SHA" --audit-result "$AUDIT_RESULT" --bundle "$RUNNER_TEMP/security-fix/fix.bundle"
+      - name: Check the App is set up
+        if: steps.patch.outputs.verdict == 'fixed'
+        env:
+          # Whether each was passed, never the key's value.
+          HAS_APP_ID: ${{ vars.AGENT_KIT_APP_ID != '' }}
+          HAS_APP_KEY: ${{ secrets.AGENT_KIT_APP_PRIVATE_KEY != '' }}
+        run: |
+          if [ "$HAS_APP_ID" != true ] || [ "$HAS_APP_KEY" != true ]; then
+            echo "::error title=GitHub App not set up::The fix is pushed with the Factory's App: set the AGENT_KIT_APP_ID variable and the AGENT_KIT_APP_PRIVATE_KEY secret of the factory-publish environment (agent-kit factory setup does)."
+            exit 1
+          fi
+      # This repository alone, Contents write alone (so never a workflow file),
+      # revoked when the job ends.
+      - name: Mint the GitHub App token
+        id: app-token
+        if: steps.patch.outputs.verdict == 'fixed'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AGENT_KIT_APP_ID }}
+          private-key: ${{ secrets.AGENT_KIT_APP_PRIVATE_KEY }}
+          permission-contents: write
+      - name: Push the fix as a new head
+        id: push
+        if: steps.patch.outputs.verdict == 'fixed'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          ISSUE: ${{ inputs.issue }}
+          PR_NUMBER: ${{ needs.target.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.target.outputs.head_sha }}
+          BRANCH: ${{ needs.target.outputs.branch }}
+        run: node .github/agent-factory/sweep.mjs security-fix-push --issue "$ISSUE" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --branch "$BRANCH" --bundle "$RUNNER_TEMP/security-fix/fix.bundle"
+      # Only once the push has succeeded (docs/security-audit.md).
+      - name: Mark the findings fixed in the draft advisory
+        if: steps.push.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_KIT_ADVISORIES_TOKEN }}
+          HEAD_SHA: ${{ needs.target.outputs.head_sha }}
+        run: node .github/agent-factory/sweep.mjs security-fix-mark --sha "$HEAD_SHA"
+      - name: Post the patch as review suggestions
+        if: steps.patch.outputs.verdict == 'suggest'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ inputs.issue }}
+          PR_NUMBER: ${{ needs.target.outputs.pr_number }}
+          HEAD_SHA: ${{ needs.target.outputs.head_sha }}
+          BASE_SHA: ${{ needs.target.outputs.base_sha }}
+        run: node .github/agent-factory/sweep.mjs security-suggest --issue "$ISSUE" --pr "$PR_NUMBER" --sha "$HEAD_SHA" --base-sha "$BASE_SHA" --bundle "$RUNNER_TEMP/security-fix/fix.bundle"
+
+  check:
+    needs: [target, security, publish]
     # Whatever the audit did: one that could not run is held.
     if: ${{ always() && needs.target.result == 'success' }}
     runs-on: ubuntu-latest
@@ -158,6 +254,8 @@ jobs:
           HEAD_SHA: ${{ needs.target.outputs.head_sha }}
           AUDIT_JOB_RESULT: ${{ needs.security.result }}
           AUDIT_RESULT: ${{ needs.security.outputs.result }}
+          # `true` only once the publish job has pushed the Fix pass's patch.
+          FIX_PUSHED: ${{ needs.publish.outputs.pushed }}
           # Why the audit was refused before it started (a value of a closed list, empty otherwise).
           REFUSED: ${{ needs.security.outputs.refused }}
         run: node .github/agent-factory/sweep.mjs security-check --sha "$HEAD_SHA" --refused "$REFUSED"
@@ -227,7 +325,7 @@ jobs:
         continue-on-error: true
         run: |
           npm install --global --prefix "$RUNNER_TEMP/kit" --ignore-scripts --no-audit --no-fund \
-            "@mnaimfaizy/agent-kit@1.0.0-beta.19"
+            "@mnaimfaizy/agent-kit@1.0.0-beta.20"
       - name: Write the Run Record
         env:
           GH_TOKEN: ${{ github.token }}

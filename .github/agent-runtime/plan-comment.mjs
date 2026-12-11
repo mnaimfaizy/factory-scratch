@@ -1,10 +1,9 @@
 #!/usr/bin/env node
 /**
- * Trusted writes of the plan Stage on the Launcher (ADR 0026), run by
- * agent-plan-reusable.yml in a job where no agent ran:
+ * Trusted writes of the issue-triggered plan Stage (ADR 0026):
  *
- *   publish   post the Stage result as the plan comment, under the planner
- *             marker the implement Stage reads
+ *   publish   post the plan or questions under the marker Implement reads,
+ *             then update the issue's triage labels
  *   status    the run's one status comment: `status start`, and
  *             `status finish` with the outcome
  *
@@ -17,7 +16,7 @@
  */
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { appendFileSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
 /** The most a published plan holds. Past any of these, nothing is published. */
@@ -32,7 +31,8 @@ export const CAPS = Object.freeze({
 /** Why nothing is published, in the kit's own words: never the agent's. */
 export class Unpublishable extends Error {}
 
-const HEADING = /^## Agent plan[ \t]*$/;
+const HEADING = /^## Agent plan(?:: (questions))?[ \t]*$/;
+const QUESTIONS_MARKER = "<!-- agent-kit-plan-questions -->";
 /** Any control character but a tab, a line feed and a carriage return. */
 const CONTROL = /[\0-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 
@@ -60,7 +60,8 @@ export function parsePlan(data) {
   // A lone carriage return is a line end to GitHub, so it counts as one.
   const all = text.split(/\r\n|\r|\n/);
   const first = all.findIndex((line) => line.trim() !== "");
-  if (first === -1 || !HEADING.test(all[first])) bad("its first line is not `## Agent plan`");
+  if (first === -1 || !HEADING.test(all[first]))
+    bad("its first line is not a plan or questions heading");
   const lines = all.slice(first);
   while (lines.at(-1).trim() === "") lines.pop();
   if (lines.length < 2) bad("nothing follows its heading");
@@ -90,16 +91,87 @@ function publish(args) {
   const issue = numberOf(args, "issue");
   const marker = option(args, "marker");
   if (/[\r\n]/.test(marker)) throw new Error("--marker must be one line");
+  if (marker === QUESTIONS_MARKER) throw new Error("--marker is reserved for questions");
   const file = option(args, "result");
-  const stat = statSync(file, { throwIfNoEntry: false });
+  const stat = lstatSync(file, { throwIfNoEntry: false });
   if (!stat?.isFile()) throw new Unpublishable("there is no result file");
-  const body = planComment(parsePlan(readFileSync(file)), marker);
-  post(`repos/${repository()}/issues/${issue}/comments`, { body });
-  console.log("Plan comment published.");
+  if (stat.size > CAPS.bytes) {
+    throw new Unpublishable(`the result is over the size cap of ${CAPS.bytes / 1024} KiB`);
+  }
+  const result = parsePlan(readFileSync(file));
+  const asksQuestions = Boolean(HEADING.exec(result.split("\n", 1)[0])[1]);
+  const kind = asksQuestions ? "questions" : "plan";
+  const body = planComment(result, asksQuestions ? QUESTIONS_MARKER : marker);
+  const needsTriage = given(args, "needs-triage");
+  const needsInfo = given(args, "needs-info");
+  const ready = given(args, "ready-for-agent");
+  const protectedLabels = [
+    given(args, "ready-for-human", "ready-for-human"),
+    given(args, "wontfix", "wontfix"),
+  ]
+    .filter(Boolean)
+    .map(foldLabel);
+  const configured = [needsTriage, needsInfo, ready].filter(Boolean).map(foldLabel);
+  if (
+    new Set(configured).size !== configured.length ||
+    configured.some((label) => protectedLabels.includes(label))
+  ) {
+    throw new Unpublishable(
+      "the triage label inputs must name distinct labels outside the human-controlled states",
+    );
+  }
+  const path = `repos/${repository()}/issues/${issue}`;
+  try {
+    api(`${path}/comments`, "POST", { body });
+  } catch {
+    throw new Error("GitHub could not post the comment. Check the job token's issue access.");
+  }
+  if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `kind=${kind}\n`);
+  console.log(asksQuestions ? "Planner questions published." : "Plan comment published.");
+  try {
+    updateTriage(path, {
+      add: asksQuestions ? needsInfo : ready,
+      remove: [needsTriage, asksQuestions ? ready : needsInfo],
+      protectedLabels,
+    });
+  } catch {
+    console.log(
+      "::error title=Triage labels not updated::The comment is on the issue. Check the label configuration and the job token's issue access.",
+    );
+    process.exitCode = 1;
+  }
+}
+
+const foldLabel = (label) => label.toLowerCase();
+
+function updateTriage(path, { add, remove, protectedLabels }) {
+  if (!add && !remove.some(Boolean)) return;
+  const { labels } = api(path);
+  const current = new Map(labels.map(({ name }) => [foldLabel(name), name]));
+  if (protectedLabels.some((label) => current.has(label))) return;
+
+  if (add && !current.has(foldLabel(add))) {
+    const updated = api(`${path}/labels`, "POST", { labels: [add] });
+    if (!updated.some(({ name }) => foldLabel(name) === foldLabel(add))) {
+      throw new Error("GitHub did not apply the requested label");
+    }
+  }
+  for (const label of remove.filter(Boolean)) {
+    const name = current.get(foldLabel(label));
+    if (!name) continue;
+    try {
+      api(`${path}/labels/${encodeURIComponent(name)}`, "DELETE");
+    } catch (error) {
+      if (!/\(HTTP 404\)/.test(error.stderr ?? "")) throw error;
+    }
+  }
 }
 
 /** What the status comment says at the end. */
-function outcome({ published, code }) {
+function outcome({ published, code, kind }) {
+  if (published === "failure" && kind)
+    return "comment published. The triage label update failed. See the run.";
+  if (kind === "questions") return "waiting for maintainer answers. See the questions comment.";
   if (published === "success") return "completed. See the plan comment.";
   if (published === "failure") return "failed: the plan could not be published. See the run.";
   if (code === "3") {
@@ -109,8 +181,8 @@ function outcome({ published, code }) {
 }
 
 /** An option's value written `--name=value`, which may be empty. */
-const given = (args, name) =>
-  args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? "";
+const given = (args, name, fallback = "") =>
+  args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? fallback;
 
 /**
  * The run's one status comment (ADR 0026): the kit writes every word of it,
@@ -131,7 +203,7 @@ function status([step, ...args]) {
   if (step === "start") {
     const path = `repos/${slug}/issues/${numberOf(args, "issue")}/comments`;
     try {
-      const { id } = post(path, { body: body("running.") });
+      const { id } = api(path, "POST", { body: body("running.") });
       appendFileSync(process.env.GITHUB_OUTPUT, `comment_id=${Number(id)}\n`);
     } catch {
       console.log(
@@ -143,9 +215,10 @@ function status([step, ...args]) {
     const state = outcome({
       published: given(args, "published"),
       code: given(args, "stage-code"),
+      kind: given(args, "kind"),
     });
     try {
-      post(`repos/${slug}/issues/comments/${id}`, { body: body(state) }, "PATCH");
+      api(`repos/${slug}/issues/comments/${id}`, "PATCH", { body: body(state) });
     } catch {
       console.log(
         "::notice title=Status comment not updated::The status comment could not be edited to the outcome.",
@@ -156,15 +229,12 @@ function status([step, ...args]) {
   }
 }
 
-/** Write `body` to the API, and give GitHub's answer. */
-function post(path, body, method = "POST") {
-  return JSON.parse(
-    execFileSync("gh", ["api", "-X", method, path, "--input", "-"], {
-      encoding: "utf8",
-      input: JSON.stringify(body),
-      stdio: ["pipe", "pipe", "inherit"],
-    }),
-  );
+/** Send request bodies on stdin so they never appear in command arguments. */
+function api(path, method = "GET", body) {
+  const args = ["api", "-X", method, path];
+  if (body !== undefined) args.push("--input", "-");
+  const output = execFileSync("gh", args, { encoding: "utf8", input: JSON.stringify(body) });
+  return output ? JSON.parse(output) : null;
 }
 
 function repository() {

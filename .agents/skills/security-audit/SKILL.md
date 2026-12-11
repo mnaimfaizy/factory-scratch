@@ -1,6 +1,6 @@
 ---
 name: security-audit
-description: Medium+ threat-led security audit for a repository (`full`, `pr` or `deep`) with private delivery requirements and no auto-fix.
+description: Medium+ threat-led security audit for a repository (`full`, `pr` or `deep`) with private delivery requirements; the audit itself changes no code.
 disable-model-invocation: true
 metadata:
   agent-kit-scope: repo
@@ -20,6 +20,8 @@ Report shape: [report-format.md](report-format.md)
 
 `pr` mode does not file dependency-advisory findings.
 
+`pr` mode places each finding: did the pull request introduce it, or was it exploitable before? The line and its three values are in [report-format.md](report-format.md#pr-additions).
+
 ## Evidence classes
 
 - `dependency-advisory`: reachable GHSA/OSV/RUSTSEC/CVE from repository grounding files
@@ -33,7 +35,7 @@ Report shape: [report-format.md](report-format.md)
 - Never include finding bodies in public logs, artifacts, or public issues.
 - Deliver full findings privately, as a draft security advisory (GHSA), which the kit contract requires. In CI the reusable workflow files the draft advisory from this report. By hand, nothing files it for you: file the draft advisory yourself, and keep the report out of anywhere public.
 - `pr` public comments, when used, are counts only.
-- Do not auto-open fix PRs from this audit.
+- Do not change code or open a fix PR during this audit. Where the kit runs a Fix pass on a `pr` audit, it is a separate step with a brief of its own, after the report is written.
 
 ## Process
 

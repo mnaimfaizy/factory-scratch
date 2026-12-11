@@ -2,8 +2,8 @@
 // trusted step computes it from the Caller's `branch_prefix` and
 // `branch_name_template`, before any agent runs. The agent has no say in it.
 //
-// The rules are the ones claude-code-action names branches by, so a Consumer's
-// branches keep their names: the default is `<prefix>issue-<N>-<timestamp>`,
+// The rules are the ones the kit has always named branches by, so a Consumer's
+// branch names do not change: the default is `<prefix>issue-<N>-<timestamp>`,
 // lower case and at most 50 characters; a template may use {{prefix}},
 // {{entityType}}, {{entityNumber}}, {{timestamp}}, {{sha}}, {{label}} and
 // {{description}}. A template whose name is taken, or is not a valid branch

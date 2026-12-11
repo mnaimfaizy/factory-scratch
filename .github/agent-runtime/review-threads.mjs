@@ -8,22 +8,16 @@
  *                  each with its latest Verdict, as a data block for its brief,
  *                  and with `--list`, the unresolved ones' urls as a file
  *
- * On `claude-code-action`, where the reviewer posts its own threads and writes
- * the report in its tracking comment:
- *
- *   check-report   after the reviewer: every Review report entry links a
- *                  review thread the reviewer started on this pull request
- *   post-replies   after the check: the reviewer's disagreements with a
- *                  Verdict, posted as replies on those threads
- *
  * On the Launcher (ADR 0026), where the reviewer holds no GitHub credential and
  * hands back a Stage result:
  *
  *   publish        from the result: one pull request review with every new
  *                  finding, the Review report written from the threads posted,
  *                  and the replies. A summary or a note over its cap is
- *                  shortened. Over any other cap, or naming a thread that is
- *                  not one of the reviewer's open ones, nothing is published.
+ *                  shortened, its whole text kept in a collapsed section of
+ *                  the report where that fits. Over any other cap, or naming a
+ *                  thread that is not one of the reviewer's open ones, nothing
+ *                  is published.
  *                  The report opens with its strict header (ADR 0035, ADR
  *                  0054): the Review result, the head and the count of open
  *                  Blocking findings. `--factory` also reads the pull
@@ -31,6 +25,11 @@
  *                  hold (ADR 0040), and says the merge gate decides
  *   status         the run's one status comment: `status start`, and
  *                  `status finish` with the outcome
+ *
+ * `checkReport` and `parseReplies` hold a Review report to its rules: every
+ * entry links a review thread the reviewer started on this pull request, and
+ * any replies sit in one `## Replies` block. No command runs them; the tests
+ * hold the report `publish` writes to them.
  *
  * Whatever posts uses the job token, so its author is the Bot
  * `github-actions` (GraphQL) or `github-actions[bot]` (REST). The Review
@@ -297,7 +296,7 @@ export function checkReport(body, reviewComments, { serverUrl, repository, pr })
  * The report's `## Replies` section, if it has one: a single ```json fence
  * holding `[{ "thread": "<thread url>", "reply": "<why>" }]`. The inline
  * comment tool cannot reply on a thread, so this is how the reviewer says it
- * disagrees with a Verdict; post-replies posts each one.
+ * disagrees with a Verdict.
  */
 export function parseReplies(body, { serverUrl, repository, pr }) {
   const here = `${serverUrl}/${repository}`.toLowerCase();
@@ -417,7 +416,8 @@ function entryProblem(text, { byId, here, pr }) {
 // ---------------------------------------------------------------------------
 
 /**
- * Over a summary's or a note's, the text is shortened and published. Over any
+ * Over a summary's or a note's, the text is shortened and published, and the
+ * report keeps the whole of it in a collapsed section where that fits. Over any
  * other of these, nothing is published.
  */
 export const CAPS = Object.freeze({
@@ -441,15 +441,16 @@ const AXIS_KEYS = Object.freeze(AXES.map((axis) => axis.toLowerCase()));
 const CUT_MARK = "… [cut by Agent-kit]";
 
 /**
- * `text` as the report's one line holds it, its whitespace collapsed, or that
- * line's start and the mark, no longer than `cap`.
+ * `text` as the report's one line holds it, its whitespace collapsed (`line`),
+ * or that line's start and the mark, no longer than `cap`; then `whole` is all
+ * of the line, else null.
  */
 function shortened(text, cap) {
   const line = text.replace(/\s+/g, " ").trim();
-  if (line.length <= cap) return line;
+  if (line.length <= cap) return { line, whole: null };
   // Not half of a surrogate pair at the cut.
   const kept = line.slice(0, cap - CUT_MARK.length).replace(/[\uD800-\uDBFF]$/, "");
-  return `${kept}${CUT_MARK}`;
+  return { line: `${kept}${CUT_MARK}`, whole: line };
 }
 
 /** Why nothing is published, in the kit's own words: never the agent's. */
@@ -464,7 +465,9 @@ const isText = (v) => typeof v === "string" && v.trim() !== "";
  * The Stage result in `data`, of the shape the Launcher's brief gives (the same
  * check as cli/src/stage/review.mjs's, which a contract test holds to it),
  * its summaries and notes shortened to their caps and the rest within theirs,
- * or an Unpublishable.
+ * or an Unpublishable. The whole text of a shortened one is kept: a summary's as
+ * its entry's `whole`, a note's in `whole.fixed` or `whole.checked`, by axis and
+ * the note's place in its list.
  * @param {Buffer} data
  */
 export function parseResult(data) {
@@ -508,12 +511,15 @@ export function parseResult(data) {
       (existing && isText(entry.thread)) || fresh,
       `entry ${at} is neither a new finding nor an existing one`,
     );
-    entry.summary = shortened(entry.summary, CAPS.summary);
+    const { line, whole } = shortened(entry.summary, CAPS.summary);
+    entry.summary = line;
+    entry.whole = whole;
     if (fresh) {
       within(entry.path.length, CAPS.path, "characters in a path");
       within(entry.body.length, CAPS.body, "characters in a body");
     }
   }
+  const whole = { fixed: {}, checked: {} };
   for (const key of ["fixed", "checked"]) {
     const notes = value[key];
     need(
@@ -525,7 +531,9 @@ export function parseResult(data) {
     );
     for (const [axis, list] of Object.entries(notes)) {
       within(list.length, CAPS.notes, "notes in a list");
-      notes[axis] = list.map((note) => shortened(note, CAPS.note));
+      const cut = list.map((note) => shortened(note, CAPS.note));
+      notes[axis] = cut.map((note) => note.line);
+      whole[key][axis] = cut.map((note) => note.whole);
     }
   }
   need(
@@ -537,7 +545,7 @@ export function parseResult(data) {
   );
   within(value.replies.length, CAPS.replies, "replies");
   for (const { reply } of value.replies) within(reply.length, CAPS.reply, "characters in a reply");
-  return value;
+  return { ...value, whole };
 }
 
 /** A path as git writes it in a diff header, C-style quoted or plain. */
@@ -658,11 +666,17 @@ function anchorOf(entry, anchors) {
 const neutralised = (text) => text.replace(/@(?=[A-Za-z0-9])/g, "@​").replace(/<!--/g, "&lt;!--");
 
 /**
+ * Agent text that cannot name the report header's marker: a reader of the report
+ * takes any other line naming it to mean there is no header to trust.
+ */
+const unmarked = (text) => text.replace(/agent-kit-review/g, "agent-kit-\u200breview");
+
+/**
  * Agent text as one line of the report: no line of its own, no HTML, and
  * nothing that opens a heading or a code fence.
  */
 function oneLine(text) {
-  const line = neutralised(text.replace(/\s+/g, " ").trim()).replace(/</g, "&lt;");
+  const line = unmarked(neutralised(text.replace(/\s+/g, " ").trim())).replace(/</g, "&lt;");
   return /^(```|~~~|#)/.test(line) ? `​${line}` : line;
 }
 
@@ -681,7 +695,7 @@ function commentBody(entry, anchor, who = IDENTITY) {
 
 /** A report entry's link text, its brackets escaped. */
 const linkText = (path, line) =>
-  neutralised(`${path}${line ? `:${line}` : ""}`)
+  unmarked(neutralised(`${path}${line ? `:${line}` : ""}`))
     .replace(/[\0-\x1f\x7f]+/g, " ")
     .replace(/[\\[\]<]/g, "\\$&");
 
@@ -746,6 +760,10 @@ function threadSummary(body) {
  * that do not hold (`rulings`: `{ id, problem }`, each counted like a Blocking
  * finding), and the result's notes. The
  * kit writes every line around the agent's summaries and notes (ADR 0054).
+ *
+ * With `fullText`, the report ends in a collapsed section holding, in the order
+ * of the lines above, the whole text of each shortened one: an entry's `whole`,
+ * and a note's in `whole` (see parseResult).
  */
 export function renderReport({
   entries,
@@ -758,7 +776,10 @@ export function renderReport({
   marker,
   head,
   factory = false,
+  whole,
+  fullText = false,
 }) {
+  const wholes = [];
   const run = marker ?? `[run](${runUrl})`;
   const counts = bySeverity([...entries, ...stillOpen]);
   const out = [
@@ -775,16 +796,19 @@ export function renderReport({
     out.push("", `## ${axis}`, "");
     if (found.length === 0) out.push("No findings.");
     for (const e of found) {
-      out.push(
-        `- \`${e.severity}\` [${linkText(e.path, e.line)}](${e.url}) — ${oneLine(e.summary)}`,
-      );
+      const link = `[${linkText(e.path, e.line)}](${e.url})`;
+      out.push(`- \`${e.severity}\` ${link} — ${oneLine(e.summary)}`);
+      if (e.whole) wholes.push(`- ${axis} · ${link}: ${oneLine(e.whole)}`);
     }
-    for (const [title, notes] of [
-      ["Fixed", fixed],
-      ["Checked", checked],
+    for (const [title, notes, uncut] of [
+      ["Fixed", fixed, whole?.fixed],
+      ["Checked", checked, whole?.checked],
     ]) {
       if (!notes[key]?.length) continue;
       out.push("", `### ${title}`, "", ...notes[key].map((note) => `- ${oneLine(note)}`));
+      for (const text of uncut?.[key] ?? []) {
+        if (text) wholes.push(`- ${axis} · ${title}: ${oneLine(text)}`);
+      }
     }
   }
   if (stillOpen.length) {
@@ -816,6 +840,17 @@ export function renderReport({
     `By axis: ${perAxis.join(" · ")}${also.length ? "  " : ""}`,
   );
   if (also.length) out.push(`Also counted: ${also.join(" · ")}`);
+  if (fullText && wholes.length) {
+    out.push(
+      "",
+      "<details>",
+      `<summary>Full text of ${plural(wholes.length, "shortened line")}</summary>`,
+      "",
+      ...wholes,
+      "",
+      "</details>",
+    );
+  }
   out.push("");
   return out.join("\n");
 }
@@ -976,13 +1011,13 @@ export function planPublish(result, { listed, threads, diff, who = IDENTITY }) {
   const entries = [];
   const severities = [];
   for (const [at, entry] of result.entries.entries()) {
-    const { axis, summary, severity } = entry;
+    const { axis, summary, severity, whole } = entry;
     if (entry.thread !== undefined) {
       const thread = named(entry.thread, `entry ${at}`);
       const { url, path, line } = thread;
       // One entry per thread, the first one's severity.
       if (!seen.has(url)) {
-        entries.push({ axis, severity, summary, path, line, url });
+        entries.push({ axis, severity, summary, whole, path, line, url });
         if (severity !== thread.severity) {
           severities.push({ comment_id: Number(THREAD_LINK.exec(url)[3]), severity });
         }
@@ -994,7 +1029,7 @@ export function planPublish(result, { listed, threads, diff, who = IDENTITY }) {
     const { path, line, side } = anchor;
     const comment = { path, line, side, body: commentBody(entry, anchor, who) };
     comments.push(comment);
-    entries.push({ axis, severity, summary, path, line, comment });
+    entries.push({ axis, severity, summary, whole, path, line, comment });
   }
   const replies = result.replies.map(({ thread, reply }, at) => {
     const found = named(thread, `reply ${at}`);
@@ -1036,7 +1071,7 @@ function publish(args) {
   // `own`: the threads this result's new entries became. Run again after a
   // partial publish, the review is already posted, so the threads fetched
   // above hold them too; they are entries, never still open from earlier.
-  const reportWith = (urlOf, own = new Set()) =>
+  const reportWith = (urlOf, { own = new Set(), fullText }) =>
     renderReport({
       ...run,
       marker,
@@ -1045,11 +1080,22 @@ function publish(args) {
       rulings,
       fixed,
       checked,
+      whole: result.whole,
+      fullText,
       stillOpen: plan.stillOpen.filter((t) => !own.has(t.url)),
       entries: plan.entries.map((e) => ({ ...e, url: e.url ?? urlOf(e.comment) })),
     });
-  if (reportWith(() => longest).length > CAPS.report) {
+  const fits = (fullText) => reportWith(() => longest, { fullText }).length <= CAPS.report;
+  if (!fits(false)) {
     throw new Unpublishable(`the Review report would be over the cap of ${CAPS.report} characters`);
+  }
+  // The whole text of the shortened lines never costs the review: with no room
+  // for it, the report goes without it.
+  const fullText = fits(true);
+  if (!fullText) {
+    console.log(
+      `::notice title=Full text left out::With the full text of its shortened lines, the Review report would be over the cap of ${CAPS.report} characters.`,
+    );
   }
 
   // From here on a failure may leave part of the review posted, which the
@@ -1061,7 +1107,10 @@ function publish(args) {
     console.log("The Review report of this result is already posted.");
   } else {
     post(`repos/${slug}/issues/${pr}/comments`, {
-      body: reportWith((comment) => posted.get(comment), new Set(posted.values())),
+      body: reportWith((comment) => posted.get(comment), {
+        own: new Set(posted.values()),
+        fullText,
+      }),
     });
   }
   console.log(
@@ -1345,29 +1394,6 @@ function main([command, ...args]) {
     }
     case "status": {
       status(args);
-      break;
-    }
-    case "check-report": {
-      const pr = prNumber(args);
-      const body = readFileSync(option(args, "report"), "utf8");
-      const result = checkReport(body, fetchReviewComments(pr), where(pr));
-      for (const problem of result.problems) console.log(`::error title=Review report::${problem}`);
-      if (result.problems.length > 0) {
-        console.log(
-          `The Review report has ${result.problems.length} problem(s): every finding must be an inline thread the report links. The Handoff does not start.`,
-        );
-        process.exitCode = 1;
-      } else {
-        console.log(`Review report: ${result.entries} entries, each linking its thread.`);
-      }
-      break;
-    }
-    case "post-replies": {
-      const pr = prNumber(args);
-      const body = readFileSync(option(args, "report"), "utf8");
-      const { list: replies, problem } = parseReplies(body, where(pr));
-      if (problem) throw new Error(`Replies: ${problem}`);
-      postReplies(pr, replies);
       break;
     }
     default:
