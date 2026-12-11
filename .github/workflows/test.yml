@@ -9,4 +9,14 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - run: echo "a trivial check, so the scratch ruleset's required context reports"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run tests
+        run: |
+          node --version
+          if [ -f package.json ]; then
+            npm test
+          else
+            echo "No package.json yet; skipping tests."
+          fi
